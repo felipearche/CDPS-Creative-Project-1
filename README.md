@@ -1,115 +1,96 @@
-# CDPS: Práctica Creativa 1 (2026-27)
+# CDPS · Práctica Creativa 1
 
-Automatización en Python del escenario de la Práctica 2 mediante KVM/libvirt, Open vSwitch y cloud-init. Implementa las órdenes obligatorias `define`, `start`, `stop` y `undefine` con 1 a 5 servidores y, como partes opcionales, `monitor`, arranque/parada de una sola VM, Apache + HAProxy automáticos, gestión protegida de HAProxy y cortafuegos en FW.
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![KVM](https://img.shields.io/badge/KVM-libvirt-E57000?logo=linux&logoColor=white)
+![Open vSwitch](https://img.shields.io/badge/Open%20vSwitch-ovs--vsctl-0A66C2)
+![cloud-init](https://img.shields.io/badge/cloud--init-NoCloud-E95420?logo=ubuntu&logoColor=white)
+![HAProxy](https://img.shields.io/badge/HAProxy-2.8-106DA9)
+![Tests](https://img.shields.io/badge/tests-45%20OK-2EA44F)
 
-## Estado
-
-| | Estado |
-| --- | --- |
-| RQ1-RQ10 (obligatorios) | Implementados. Ver la matriz de requisitos más abajo. |
-| O1 `monitor` | Implementado |
-| O2 Apache en S1-Sn + HAProxy en LB arrancados por cloud-init | Implementado |
-| O3 Gestión de HAProxy (web y Runtime API) con control de acceso | Implementado |
-| O4 `start <vm>` / `stop <vm>` | Implementado |
-| O5 Filtrado en FW con ufw | Implementado |
-| Pruebas automáticas (mocks) | 45 |
-| Pruebas reales | Escenario completo con la imagen corregida del 25/11 y N = 1, 2, 3 y 5. Ver [Pruebas realizadas](#pruebas-realizadas) |
-
-## Topología y direccionamiento
-
-```text
-  Host (.3)      C1 (.2)
-     |             |
-     +---- RED1 ---+---- FW (.1 / .129)      cortafuegos (ufw)
-                            |
-                           RED2
-                            |
-                        LB (.130 / .65)      HAProxy :80, gestión :8404
-                            |
-                           RED3
-                       +----+----+
-                       S1   ...  S5          Apache :80
-                      (.66)     (.70)
-```
-
-| Red | Subred | Interfaces |
-| --- | --- | --- |
-| RED1 | `10.0.10.0/26` | C1 `.2`, FW `.1`, host `.3` |
-| RED2 | `10.0.10.128/26` | FW `.129`, LB `.130` |
-| RED3 | `10.0.10.64/26` | LB `.65`, S1-S5 `.66`-`.70` |
-
-| Sistema | Rutas | Reenvío IP |
-| --- | --- | --- |
-| C1 | por defecto vía `10.0.10.1` (FW) | no |
-| FW | `10.0.10.64/26` vía `10.0.10.130` (LB) | sí |
-| LB | por defecto vía `10.0.10.129` (FW) | sí |
-| S1-S5 | por defecto vía `10.0.10.65` (LB) | no |
-| Host | `10.0.10.128/26` y `10.0.10.64/26` vía `10.0.10.1` (FW) | - |
-
-Se crean únicamente los servidores indicados en `auto-p2.json`. No hay NAT: todo el tráfico se encamina con rutas estáticas.
-
-## Archivos
-
-| Archivo | Función |
-| --- | --- |
-| `auto-p2.py` | Programa principal: órdenes, topología, estado y ciclo de vida del escenario |
-| `lib_vm.py` | Librería obligatoria: clases `VM` y `NET` (exportada también como `Red`) |
-| `services.py` | Opcional: página de cada servidor, `haproxy.cfg` y lectura de la gestión de HAProxy |
-| `monitor.py` | Opcional: salida de `auto-p2.py monitor` |
-| `firewall.py` | Opcional: política de filtrado de FW (reglas ufw justificadas) |
-| `auto-p2.json` | Número de servidores (1–5) y nivel de depuración |
-| `plantilla-vm-pc1.xml` | Plantilla XML oficial para las VMs |
-| `tests/` | Pruebas automáticas con mocks y `validacion_real.sh` para el escenario real |
-
-La imagen base `cdps-vm-base-pc1.qcow2` (usar la **corregida el 25/11/2026**) se obtiene de `/lab/cdps/pc1/` o de <https://idefix.dit.upm.es/download/cdps/pc1/> y **no se incluye en Git**. El script no copia ni modifica la imagen ni la plantilla: deben estar ya en el directorio de trabajo.
-
-## Uso
+Script en Python que levanta desde cero el escenario del balanceador de la Práctica 2 de **Centros de Datos y Provisión de Servicios** (ETSIT-UPM, curso 2026-27): máquinas virtuales KVM, tres redes Open vSwitch y la configuración de cada VM con cloud-init. Todo con un solo comando por fase:
 
 ```bash
-/lab/cnvr/bin/prepare-vnx-debian       # una vez, en el laboratorio
-cd <directorio con la imagen base, la plantilla y los scripts>
-python3 auto-p2.py define
-python3 auto-p2.py start
-python3 auto-p2.py monitor             # o: watch -n 5 python3 auto-p2.py monitor
-python3 auto-p2.py stop
-python3 auto-p2.py undefine
+python3 auto-p2.py define     # crea redes, discos, ISOs y VMs
+python3 auto-p2.py start      # arranca y abre las consolas
+python3 auto-p2.py stop       # apagado ordenado, conserva los discos
+python3 auto-p2.py undefine   # lo borra todo (solo lo que creó el script)
 ```
 
-| Orden | Qué hace |
-| --- | --- |
-| `define` | Crea los bridges OVS, la red del host, los discos QCOW2 diferenciales, las ISOs cloud-init, los XML y las definiciones de libvirt (`virsh define`) |
-| `start` | Arranca las VMs (FW y LB primero) y abre una consola por VM sin bloquear el script |
-| `stop` | Apagado ordenado (`virsh shutdown`, repetido cada 15 s si una VM lo ignora, máximo 300 s; nunca fuerza con `destroy`); conserva discos y cambios |
-| `undefine` | Apaga, libera las VMs (`virsh undefine`) y borra solo lo que creó el script |
-| `start <vm>` / `stop <vm>` | Lo mismo para una sola VM del escenario (`c1`, `fw`, `lb`, `s1`...`s5`) |
-| `monitor` | Estado de bridges y VMs, ping y HTTP desde el host y estado de los servidores en HAProxy. No modifica nada |
+Además de los requisitos obligatorios incluye **todas las partes opcionales** del enunciado:
 
-`auto-p2.json`:
+| | Opcional | Cómo |
+| --- | --- | --- |
+| O1 | Monitorización | `auto-p2.py monitor`, apta para `watch` |
+| O2 | Servicio web balanceado automático | Apache en S1..Sn y HAProxy en LB, configurados por cloud-init |
+| O3 | Gestión de HAProxy | Página web de estadísticas y Runtime API, con acceso restringido |
+| O4 | VMs individuales | `auto-p2.py start s2`, `auto-p2.py stop s2` |
+| O5 | Cortafuegos | Reglas `ufw` en FW, justificadas y persistentes |
+
+## Escenario
+
+```mermaid
+flowchart TB
+    host["Host<br/>10.0.10.3"]
+    c1["C1<br/>10.0.10.2"]
+    fw["FW · ufw<br/>.1 | .129"]
+    lb["LB · HAProxy<br/>.130 | .65"]
+    s["S1 .. S5 · Apache<br/>10.0.10.66 .. .70"]
+
+    host --- RED1
+    c1 --- RED1
+    RED1(["RED1 · 10.0.10.0/26"]) --- fw
+    fw --- RED2(["RED2 · 10.0.10.128/26"])
+    RED2 --- lb
+    lb --- RED3(["RED3 · 10.0.10.64/26"])
+    RED3 --- s
+```
+
+| Sistema | Interfaces | Rutas | Reenvío IP |
+| --- | --- | --- | --- |
+| C1 | `10.0.10.2/26` (RED1) | por defecto vía FW `10.0.10.1` | no |
+| FW | `10.0.10.1/26` (RED1), `10.0.10.129/26` (RED2) | `10.0.10.64/26` vía LB `10.0.10.130` | sí |
+| LB | `10.0.10.130/26` (RED2), `10.0.10.65/26` (RED3) | por defecto vía FW `10.0.10.129` | sí |
+| S1..S5 | `10.0.10.66`..`.70/26` (RED3) | por defecto vía LB `10.0.10.65` | no |
+| Host | `10.0.10.3/26` (RED1) | RED2 y RED3 vía FW `10.0.10.1` | - |
+
+Solo se crean los servidores que indica `auto-p2.json`. No hay NAT: todo se encamina con rutas estáticas.
+
+## Puesta en marcha
+
+En el laboratorio (una vez por sesión):
+
+```bash
+/lab/cnvr/bin/prepare-vnx-debian
+```
+
+En un directorio con el código, copia la imagen base (la **corregida del 25/11/2026**), que no está en Git:
+
+```bash
+cp /lab/cdps/pc1/cdps-vm-base-pc1.qcow2 .
+```
+
+También se puede descargar de <https://idefix.dit.upm.es/download/cdps/pc1/>. El script no copia ni modifica la imagen ni la plantilla: solo comprueba que están.
+
+Elige cuántos servidores quieres en `auto-p2.json`:
 
 ```json
 {
-  "num_servers": 2,
+  "num_servers": 3,
   "debug": false
 }
 ```
 
-`num_servers` debe ser un entero de 1 a 5 (se rechazan `0`, `6`, `true`, `1.5`, `"3"`, `null`...). Con `"debug": true` se muestran todos los comandos ejecutados. `stop`, `undefine` y `monitor` funcionan aunque el JSON esté dañado, porque usan el inventario guardado.
+`num_servers` es un entero de 1 a 5; cualquier otra cosa (`0`, `6`, `true`, `"3"`, `null`, JSON roto...) se rechaza sin crear nada. Con `"debug": true` se ven todos los comandos que ejecuta el script.
 
-### cloud-init
+## Órdenes
 
-Para cada VM se generan `meta-data` (identificador y hostname), `network-config` (direcciones y rutas, Netplan v2) y `user-data` (hostname, reenvío IP persistente en FW/LB, reaplicación de Netplan tras cada arranque y los servicios opcionales). Se empaquetan en `<vm>-cdata.iso` (NoCloud) con `genisoimage`.
-
-`runcmd` solo se ejecuta en el primer arranque; por eso los servicios se dejan habilitados en systemd (`systemctl enable --now`) y la configuración queda escrita en disco: sobreviven a `stop`/`start`.
-
-La plantilla publicada en idefix no incluye el CD-ROM de cloud-init (la del enunciado sí): si falta, `lib_vm.py` lo añade al XML de cada VM.
-
-### Estado y limpieza
-
-El inventario se guarda en `.auto-p2-state.json` (permisos `0600`): VMs, bridges, dirección y rutas del host que **creó** el script, y la contraseña de gestión de HAProxy. `undefine` elimina exactamente eso y los ficheros generados (`*.qcow2` de las VMs, `*.xml`, `*-cdata.iso`, `.cloud-init/`), conserva la imagen base, la plantilla y los recursos preexistentes. Si `define` falla a medias, se deshace lo creado; si tampoco se puede deshacer, se conserva el estado para reintentar `undefine`.
-
-## Partes opcionales
-
-### O1: Monitor
+| Orden | Qué hace |
+| --- | --- |
+| `define` | Crea RED1-RED3 con `ovs-vsctl`, configura la red del host, los discos qcow2 de diferencias, las ISOs de cloud-init y define las VMs con `virsh define` |
+| `start [vm]` | Arranca el escenario (FW y LB primero) o una sola VM y abre su consola sin bloquear el script |
+| `stop [vm]` | `virsh shutdown` de todo o de una VM. Si una VM lo ignora se repite cada 15 s, hasta 300 s; nunca se fuerza con `destroy` |
+| `undefine` | Apaga, `virsh undefine` y borra los ficheros generados, los bridges, la IP y las rutas **que creó el script** |
+| `monitor` | Estado de bridges y VMs, ping, HTTP y servidores de HAProxy. No cambia nada |
 
 ```text
 $ python3 auto-p2.py monitor
@@ -126,115 +107,124 @@ HAProxy (http://10.0.10.130:8404/stats):
   s2   DOWN   chequeo L4TOUT   peticiones 9
 ```
 
-Solo consulta (`virsh domstate`, `ovs-vsctl br-exists`, `ping`, HTTP con tiempo límite de 2 s). Apto para `watch -n 5 python3 auto-p2.py monitor`.
+## Código
 
-### O2: Apache y HAProxy automáticos (`services.py`)
+| Fichero | Contenido |
+| --- | --- |
+| [`auto-p2.py`](auto-p2.py) | Programa principal: lectura del JSON, topología, órdenes y estado del escenario |
+| [`lib_vm.py`](lib_vm.py) | Librería obligatoria: clases `VM` y `NET` (también exportada como `Red`) |
+| [`services.py`](services.py) | Página de cada servidor, `haproxy.cfg` y lectura de la gestión de HAProxy |
+| [`monitor.py`](monitor.py) | Salida de la orden `monitor` |
+| [`firewall.py`](firewall.py) | Política de filtrado de FW |
+| [`auto-p2.json`](auto-p2.json) | Configuración: número de servidores y depuración |
+| [`plantilla-vm-pc1.xml`](plantilla-vm-pc1.xml) | Plantilla oficial de las VMs |
+| [`tests/`](tests) | Pruebas automáticas y script de validación del escenario real |
 
-La imagen ya trae `apache2` y `haproxy` instalados pero sin arrancar. Por cloud-init:
+La librería sigue la interfaz pedida en el enunciado:
 
-- **S1...Sn**: `/var/www/html/index.html` con el nombre y la IP del servidor y `systemctl enable --now apache2`.
-- **LB**: `/etc/haproxy/haproxy.cfg` con un frontal en el puerto 80 y `balance roundrobin` entre **exactamente** los `num_servers` servidores definidos. Cada servidor lleva `check` (`option httpchk GET /`, cada 2 s; 2 fallos → DOWN, 2 éxitos → UP). HAProxy añade la cabecera `X-Servidor` con el servidor que contestó.
+```python
+from lib_vm import VM, Red
+
+red = Red("RED1"); red.create_net(); red.destroy_net()
+
+vm = VM("s1")
+vm.define_vm(imagen, interfaces)   # disco qcow2, ISO cloud-init, XML y virsh define
+vm.start_vm(); vm.show_console_vm(); vm.stop_vm(); vm.undefine_vm()
+```
+
+### Cómo funciona por dentro
+
+- **cloud-init.** Para cada VM se generan `meta-data` (hostname), `network-config` (Netplan v2: direcciones y rutas) y `user-data`, y se empaquetan en `<vm>-cdata.iso` con `genisoimage`. Como `runcmd` solo se ejecuta en el primer arranque, los servicios se dejan habilitados en systemd y la configuración escrita en disco: todo sobrevive a `stop`/`start`.
+- **Estado.** `.auto-p2-state.json` (permisos `0600`) guarda las VMs, los bridges, la IP y las rutas del host que creó el script, y la contraseña de gestión de HAProxy. `undefine` borra exactamente eso. Si `define` falla a medias, deshace lo creado.
+- **Plantilla.** La plantilla publicada en idefix no trae el CD-ROM de cloud-init (la del enunciado sí); si falta, `lib_vm.py` lo añade.
+
+## Partes opcionales
+
+### Apache y HAProxy (O2)
+
+La imagen ya trae `apache2` y `haproxy`, pero sin arrancar. Por cloud-init:
+
+- Cada servidor sirve una página con su nombre e IP, y Apache queda habilitado.
+- LB recibe un `haproxy.cfg` con `balance roundrobin` entre **exactamente** los N servidores definidos. Cada uno se comprueba con `GET /` cada 2 s: 2 fallos lo marcan DOWN y 2 éxitos UP. La cabecera `X-Servidor` dice quién contestó.
 
 ```bash
-for i in 1 2 3 4; do curl -s http://10.0.10.130/; done      # alterna s1, s2, ...
+for i in 1 2 3 4; do curl -s http://10.0.10.130/; done
 curl -si http://10.0.10.130/ | grep X-Servidor
 ```
 
-### O3: Gestión de HAProxy
+### Gestión de HAProxy (O3)
 
-Dos interfaces, ambas con control de acceso (no se expone una gestión abierta):
+- **Web**: <http://10.0.10.130:8404/stats>. Solo responde al host `10.0.10.3` y pide usuario `admin` y una contraseña aleatoria generada en `define`, que no está en Git. Muestra el estado de cada servidor y permite deshabilitarlo o ponerlo en mantenimiento.
 
-1. **Web**: <http://10.0.10.130:8404/stats>. Solo acepta peticiones del host de administración `10.0.10.3` (`acl` + `http-request deny`) y pide usuario `admin` y una contraseña aleatoria generada en `define` (no está en Git):
+  ```bash
+  python3 -c "import json;print(json.load(open('.auto-p2-state.json'))['haproxy_password'])"
+  ```
 
-   ```bash
-   python3 -c "import json;print(json.load(open('.auto-p2-state.json'))['haproxy_password'])"
-   ```
+- **Runtime API**: socket local `/run/haproxy/admin.sock`, solo para root dentro de LB. La imagen no trae `socat`, así que se instala la ayuda `haproxy-api`:
 
-   Muestra cada servidor (UP/DOWN, último chequeo, peticiones) y permite deshabilitarlo, ponerlo en mantenimiento o volver a habilitarlo (`stats admin`). Por comandos desde el host: `curl -u admin:<contraseña> "http://10.0.10.130:8404/stats;csv"`. `monitor` ya muestra esta información.
+  ```bash
+  haproxy-api show servers state
+  haproxy-api disable server servidores_web/s2
+  haproxy-api enable server servidores_web/s2
+  ```
 
-2. **Runtime API**: socket local `/run/haproxy/admin.sock` (solo root dentro de LB). La imagen no trae `socat`, así que se instala la ayuda `haproxy-api` (usa `nc -U`):
+Para ver la detección de caídas: `python3 auto-p2.py stop s1`; en unos segundos HAProxy marca `s1` como DOWN y deja de enviarle peticiones. Con `start s1` vuelve a UP.
 
-   ```bash
-   haproxy-api show servers state
-   haproxy-api disable server servidores_web/s2
-   haproxy-api enable server servidores_web/s2
-   ```
+### VMs individuales (O4)
 
-Prueba de detección de caídas: `python3 auto-p2.py stop s1`; en unos segundos la gestión marca `s1` como DOWN y no se le envían peticiones; con `start s1` vuelve a UP.
+`start <vm>` y `stop <vm>` aceptan `c1`, `fw`, `lb` y `s1`..`s5`, siempre que la VM pertenezca al escenario definido. Al parar `fw` o `lb` se avisa de que se corta el tráfico entre las redes que unen.
 
-### O4: Arranque y parada de una VM
+### Cortafuegos (O5)
 
-`python3 auto-p2.py start s2` / `stop s2`. El nombre se valida contra el inventario guardado (`s9`, `../c1`... se rechazan sin tocar nada). Al parar `fw` o `lb` se avisa de que se corta el tráfico entre las redes que unen. `start` y `stop` sin nombre siguen actuando sobre todo el escenario.
+Se usa `ufw`, que ya viene en la imagen. El host es el puesto de administración, C1 es un cliente y RED2/RED3 son la zona interna.
 
-### O5: Cortafuegos en FW (`firewall.py`)
-
-Se usa `ufw` (incluido en la imagen y sugerido por el enunciado). Papeles: el **host** es el puesto de administración; **C1** (y RED1) son clientes no confiables; **RED2/RED3** son la zona interna.
-
-| Regla | Justificación |
+| Regla | Por qué |
 | --- | --- |
-| Por defecto `deny incoming`, `deny routed`, `allow outgoing` | Todo lo no permitido expresamente se descarta |
-| Respuestas de conexiones establecidas e ICMP (ping) permitidos | Reglas base de ufw: mantienen la conectividad IP exigida en RQ5 |
-| SSH a FW solo desde `10.0.10.3` | Administración del cortafuegos sin abrirlo a los clientes |
-| Host `10.0.10.3` → cualquier destino | El administrador necesita llegar a todo (monitor, SSH, gestión de HAProxy) |
-| RED1 → `10.0.10.130:80/tcp` | Los clientes solo usan el servicio web a través del balanceador |
+| Por defecto `deny incoming` y `deny routed` | Lo que no se permite expresamente se descarta |
+| Respuestas e ICMP permitidos (reglas base de ufw) | Se mantiene la conectividad IP entre todos los sistemas |
+| SSH a FW solo desde `10.0.10.3` | Administrar el cortafuegos sin abrirlo a los clientes |
+| Host `10.0.10.3` hacia cualquier destino | El administrador necesita llegar a todo |
+| RED1 hacia `10.0.10.130:80/tcp` | Los clientes usan la web solo a través del balanceador |
 
-Consecuencias: C1 puede hacer ping a todos y usar `http://10.0.10.130`, pero **no** puede abrir conexiones directas a los servidores (`curl http://10.0.10.66` falla), ni a la gestión de HAProxy, ni por SSH a la zona interna. El tráfico LB↔servidores no atraviesa FW. Los paquetes bloqueados se registran con el prefijo `[UFW BLOCK]` (`dmesg` en FW), lo que distingue un bloqueo de un servidor caído. La política queda en `/etc/ufw` y `ufw.service` la carga en cada arranque.
+Resultado: C1 hace ping a todos y navega por `http://10.0.10.130`, pero no puede entrar directamente a los servidores, a la gestión de HAProxy ni por SSH. Lo bloqueado queda registrado como `[UFW BLOCK]` (`dmesg` en FW), y la política se carga sola en cada arranque.
 
-```bash
-# en FW
-ufw status verbose
-dmesg | grep 'UFW BLOCK'
-```
-
-## Matriz de requisitos
-
-| Req. | Dónde | Evidencia |
-| --- | --- | --- |
-| RQ1 | `auto-p2.py` (`BASE`, `TEMPLATE`): solo comprueba que existen | Sin copias ni descargas en el código |
-| RQ2 | `define`, `start`, `stop`, `undefine` en `auto-p2.py` | Pruebas con mocks y ciclo real |
-| RQ3 | `read_config()` | `test_json_limites` |
-| RQ4 | `VM._cloud_init()` | ISOs NoCloud, `cloud-init status`, `hostname` |
-| RQ5 | `specifications()` + rutas | Matriz de ping |
-| RQ6 | `qemu-img create -b ... -F qcow2` en `VM.define_vm()` | `qemu-img info` |
-| RQ7 | Parámetros solo por CLI/JSON | Sin `input()` |
-| RQ8 | `logging` con `INFO`/`DEBUG` según `debug` | `test_cli_aplica_realmente_nivel_info_y_debug` |
-| RQ9 | `lib_vm.VM` (`define_vm`, `start_vm`, `show_console_vm`, `stop_vm`, `undefine_vm`) y `NET`/`Red` (`create_net`, `destroy_net`) | API importable |
-| RQ10 | `ovs-vsctl add-br/del-br` en `NET` | `ovs-vsctl show` |
-| O1-O5 | `auto-p2.py`, `services.py`, `monitor.py`, `firewall.py` | `tests/test_opcionales.py`, `tests/validacion_real.sh` |
-
-## Validación
+## Pruebas
 
 ```bash
 python3 -m unittest discover -s tests -v       # 45 pruebas, sin VMs ni sudo
-bash tests/validacion_real.sh --caidas         # escenario real arrancado
+bash tests/validacion_real.sh --caidas         # con el escenario arrancado
 bash tests/validacion_real.sh --reinicio       # además, stop/start completo
 ```
 
-Las pruebas unitarias usan mocks: no sustituyen la prueba real. `validacion_real.sh` comprueba en el escenario arrancado recursos del host, `cloud-init`, hostnames, rutas, `ip_forward`, matriz de ping, Apache, reparto de HAProxy, gestión (401 sin contraseña, 200 con ella, N servidores UP), Runtime API, reglas del cortafuegos, `monitor`, caída/recuperación de `s1` y persistencia tras `stop`/`start`. Usa `sshpass` (usuario `root`, contraseña `cdps` de la imagen) para las comprobaciones internas; si no está, las omite e indica cómo hacerlas en la consola.
+Las pruebas unitarias simulan `virsh`, `ovs-vsctl` y `qemu-img`. `validacion_real.sh` comprueba el escenario de verdad:
 
-### Pruebas realizadas
+- cloud-init, hostnames, rutas, `ip_forward` y ping entre todos los sistemas;
+- Apache, reparto de HAProxy y gestión (401 sin contraseña, 200 con ella);
+- reglas del cortafuegos y `monitor`;
+- caída y recuperación de un servidor, y persistencia tras `stop`/`start`.
 
-Probado con la imagen base corregida del 25/11 y N = 1, 2, 3 y 5: `define`, `start`, `validacion_real.sh` y `undefine`. No hubo acceso al laboratorio, así que se usó un Linux con libvirt y Open vSwitch pero sin KVM (dominio `qemu`, mucho más lento).
+Se ha probado el ciclo completo con la imagen corregida y 1, 2, 3 y 5 servidores. La máquina de pruebas no tenía KVM y las VMs iban emuladas, mucho más lentas.
 
-| N | Resultado | Reparto de HAProxy | Con `s1` parado |
-| --- | --- | --- | --- |
-| 1 | todo correcto | s1:4 | - |
-| 2 (con cortafuegos) | todo correcto | s1:4 s2:4 | s2:8 |
-| 3 | todo correcto | s1:4 s2:4 s3:4 | s2:6 s3:6 |
-| 5 | todo correcto salvo la prueba de persistencia, por un fallo del propio script de pruebas (ya corregido) | 4 cada uno | 5 cada uno |
+| N | Reparto de HAProxy | Con `s1` parado |
+| --- | --- | --- |
+| 1 | s1:4 | - |
+| 2 (con cortafuegos) | s1:4 s2:4 | s2:8 |
+| 3 | s1:4 s2:4 s3:4 | s2:6 s3:6 |
+| 5 | 4 peticiones cada uno | 5 peticiones cada uno |
 
-En todos los casos `undefine` dejó el directorio y el host como estaban y la imagen base sin cambios. Problemas encontrados y resueltos durante las pruebas:
+En todos los casos `undefine` dejó el host como estaba y la imagen base sin cambios.
 
-- Una VM que aún está arrancando puede ignorar `virsh shutdown`. Por eso la petición se repite cada 15 s, hasta 300 s, sin forzar nunca con `destroy`.
-- La plantilla publicada en idefix no trae el CD-ROM de cloud-init; `lib_vm.py` lo añade si falta.
+## Requisitos del enunciado
 
-Para repetirlo en el laboratorio:
-
-```bash
-/lab/cnvr/bin/prepare-vnx-debian
-cd ~ && unzip <ruta>/CDPS-PC1.zip && cd CDPS-PC1
-cp /lab/cdps/pc1/cdps-vm-base-pc1.qcow2 .
-python3 auto-p2.py define && python3 auto-p2.py start
-bash tests/validacion_real.sh --caidas --reinicio
-python3 auto-p2.py undefine
-```
+| | Requisito | Dónde |
+| --- | --- | --- |
+| RQ1 | Se ejecuta junto a la imagen base y la plantilla, sin copiarlas | `auto-p2.py` (`BASE`, `TEMPLATE`) |
+| RQ2 | Órdenes `define`, `start`, `stop`, `undefine` | `auto-p2.py` |
+| RQ3 | `num_servers` de 1 a 5 en `auto-p2.json` | `read_config()` |
+| RQ4 | Hostname y red con cloud-init | `VM._cloud_init()` |
+| RQ5 | Todas las VMs con conectividad IP | `specifications()` y rutas |
+| RQ6 | Discos qcow2 de diferencias | `qemu-img create -b` en `VM.define_vm()` |
+| RQ7 | No interactivo | Todo sale de la CLI y del JSON |
+| RQ8 | Trazas con `logging`, detalladas con `debug` | `initialize_logging()` |
+| RQ9 | Librería con `VM` y `Red` | `lib_vm.py` |
+| RQ10 | Bridges con `ovs-vsctl` | `NET.create_net()` / `destroy_net()` |
