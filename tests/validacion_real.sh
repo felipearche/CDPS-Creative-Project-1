@@ -160,7 +160,7 @@ fi
 
 if [ "${1:-}" = "--reinicio" ] || [ "${2:-}" = "--reinicio" ]; then
   titulo "stop/start completo y persistencia (RQ2)"
-  if [ -n "$SSH" ]; then en s1 "echo persistente > /root/prueba-persistencia.txt; sync"; fi
+  if [ -n "$SSH" ]; then esperar 300 en s1 true; en s1 "echo persistente > /root/prueba-persistencia.txt; sync"; fi
   check "stop global ordenado" python3 auto-p2.py stop
   check "todas las VMs apagadas" bash -c "! sudo virsh list --name | grep -q ."
   check "discos conservados" bash -c "for v in $VMS; do test -f \$v.qcow2 || exit 1; done"
