@@ -1,6 +1,6 @@
 # Guía de puesta en marcha y demostración
 
-Recorrido completo para levantar el escenario desde cero y demostrar cada requisito y cada parte opcional. Todos los comandos se han probado en el laboratorio con 5 servidores. Bajo cada bloque se indica lo que debe salir y, en **Si preguntan**, dónde está en el código y cómo se explica.
+Recorrido completo, en orden, para levantar el escenario desde cero y demostrar cada requisito y cada parte opcional. Todos los comandos se han probado en el laboratorio con 5 servidores. Bajo cada bloque se indica lo que debe salir y, en **Si preguntan**, dónde está en el código y cómo se explica.
 
 Todo se ejecuta en el host, dentro del directorio del proyecto, salvo lo que se lanza con `vmssh`, que se ejecuta dentro de una VM (usuario `root`, contraseña `cdps`).
 
@@ -85,33 +85,20 @@ vmssh root@10.0.10.66 'cat /root/prueba.txt'    # hola
 
 **Si preguntan:** `stop()` y `shutdown_all()` en `auto-p2.py`. Usa `virsh shutdown`, un apagado ordenado por ACPI, nunca `destroy`. Si una VM ignora la petición, por ejemplo porque aún está arrancando, se repite cada 15 s hasta un máximo de 300 s. Los cambios persisten porque se escriben en el `.qcow2` de cada VM, que `stop` no borra.
 
-### undefine
-
-```bash
-python3 auto-p2.py undefine
-ls -a                      # solo el código, la plantilla y la imagen base
-sudo virsh list --all      # vacío
-sudo ovs-vsctl list-br     # vacío
-ip route | grep 10.0.10    # vacío
-```
-
-**Si preguntan:** `undefine()` en `auto-p2.py`. Apaga, ejecuta `virsh undefine` y borra solo lo que aparece en `.auto-p2-state.json`: discos, XML e ISOs de las VMs, y los bridges, la IP y las rutas del host que creó el script. Si algo ya existía antes, no lo toca.
-
 ## RQ3: número de servidores
 
 ```bash
-nano auto-p2.json          # cambiar num_servers (1 a 5)
 echo '{"num_servers": 6}' > auto-p2.json && python3 auto-p2.py define     # error
 echo '{"num_servers": "3"}' > auto-p2.json && python3 auto-p2.py define   # error
 echo '{roto' > auto-p2.json && python3 auto-p2.py define                  # error
 git checkout auto-p2.json
 ```
 
-**Si preguntan:** `read_config()` en `auto-p2.py`. Lee el fichero con el módulo `json` y exige un entero de 1 a 5. Se rechazan también `true` y `1.5`: se comprueba `type(x) is int`, porque con `isinstance` se colaría `True`, que en Python es un entero. Con un valor inválido no se crea nada.
+**Si preguntan:** `read_config()` en `auto-p2.py`. Lee el fichero con el módulo `json` y exige un entero de 1 a 5. Se rechazan también `true` y `1.5`: se comprueba `type(x) is int`, porque con `isinstance` se colaría `True`, que en Python es un entero. Con un valor inválido no se crea nada, y se puede probar con el escenario en marcha porque el JSON se valida antes de tocar nada. Para cambiar el número de servidores de verdad, ver [Cambiar el número de servidores](#cambiar-el-número-de-servidores).
 
 ## RQ4: cloud-init (hostname y red)
 
-En el host, antes de arrancar:
+En el host:
 
 ```bash
 cat .cloud-init/s1/meta-data
@@ -292,6 +279,20 @@ Tras un `stop`/`start` completo, `ufw status` sigue en `active`.
 4. C1 y el resto de RED1 solo pueden usar el puerto 80 de LB: no llegan directamente a los servidores ni a la gestión de HAProxy.
 
 El tráfico entre LB y los servidores no pasa por FW. Los bloqueos quedan en el log del núcleo como `[UFW BLOCK]`, lo que permite distinguir un bloqueo de un servidor caído. La política se guarda en `/etc/ufw` y `ufw.service` la carga en cada arranque.
+
+## Final: undefine (RQ2)
+
+Se deja para el final, porque borra el escenario.
+
+```bash
+python3 auto-p2.py undefine
+ls -a                      # solo el código, la plantilla y la imagen base
+sudo virsh list --all      # vacío
+sudo ovs-vsctl list-br     # vacío
+ip route | grep 10.0.10    # vacío
+```
+
+**Si preguntan:** `undefine()` en `auto-p2.py`. Apaga, ejecuta `virsh undefine` y borra solo lo que aparece en `.auto-p2-state.json`: discos, XML e ISOs de las VMs, y los bridges, la IP y las rutas del host que creó el script. Si algo ya existía antes, no lo toca.
 
 ## Cambiar el número de servidores
 
