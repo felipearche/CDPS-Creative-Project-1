@@ -23,7 +23,7 @@ titulo() { echo; echo "== $*"; }
 estado() { python3 -c "import json;print(json.load(open('.auto-p2-state.json'))$1)"; }
 N=$(( $(estado "['vms'].__len__()") - 3 ))
 PASSWD=$(estado ".get('haproxy_password','')")
-SERVERS=$(seq 1 "$N" | sed 's/^/s/')
+SERVERS=$(seq 1 "$N" | sed 's/^/s/' | tr '\n' ' ')
 declare -A IP=([c1]=10.0.10.2 [fw]=10.0.10.1 [lb]=10.0.10.130)
 for i in $(seq 1 "$N"); do IP[s$i]=10.0.10.$((65+i)); done
 VMS="c1 fw lb $SERVERS"
