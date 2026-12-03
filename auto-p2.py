@@ -35,7 +35,7 @@ HOST_ROUTES = ("10.0.10.128/26", "10.0.10.64/26")
 HOST_ADDRESS = "10.0.10.3/26"
 HOST_GATEWAY = "10.0.10.1"
 ORDENES = ("define", "start", "stop", "undefine", "monitor")
-SHUTDOWN_TIMEOUT = 300   # segundos máximos esperando a que se apaguen las VMs (8 VMs en un equipo cargado)
+SHUTDOWN_TIMEOUT = 300   # segundos máximos esperando a que se apaguen las VMs
 SHUTDOWN_RETRY = 15      # cada cuánto se repite la petición de apagado
 
 
@@ -261,16 +261,16 @@ def start(only=None):
 
 
 def shutdown_all(names):
-    """Apagado ordenado con 'virsh shutdown', esperando como máximo 120 s.
+    """Apagado ordenado con 'virsh shutdown', esperando como máximo SHUTDOWN_TIMEOUT.
 
     Una VM que todavía está arrancando puede ignorar la petición ACPI de
     apagado (lo hemos visto al hacer undefine justo después de 'start s1'),
     así que se repite cada 15 s a las que siguen encendidas. Nunca se fuerza
     el apagado con 'virsh destroy'.
     """
-    start = time.monotonic()
-    deadline = start + SHUTDOWN_TIMEOUT
-    next_request = start
+    now = time.monotonic()
+    deadline = now + SHUTDOWN_TIMEOUT
+    next_request = now
     remaining = list(names)
     while remaining:
         for name in remaining:
