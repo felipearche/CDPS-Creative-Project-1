@@ -151,7 +151,7 @@ La imagen ya trae `apache2` y `haproxy`, pero sin arrancar. Por cloud-init:
 
 ```bash
 for i in 1 2 3 4; do curl -s http://10.0.10.130/; done
-curl -si http://10.0.10.130/ | grep X-Servidor
+curl -si http://10.0.10.130/ | grep -i x-servidor
 ```
 
 ### Gestión de HAProxy (O3)
