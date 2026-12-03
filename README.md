@@ -1,6 +1,6 @@
 # CDPS · Práctica Creativa 1
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)
 ![KVM](https://img.shields.io/badge/KVM-libvirt-E57000?logo=linux&logoColor=white)
 ![Open vSwitch](https://img.shields.io/badge/Open%20vSwitch-ovs--vsctl-0A66C2)
 ![cloud-init](https://img.shields.io/badge/cloud--init-NoCloud-E95420?logo=ubuntu&logoColor=white)
@@ -63,9 +63,11 @@ En el laboratorio (una vez por sesión):
 /lab/cnvr/bin/prepare-vnx-debian
 ```
 
-En un directorio con el código, copia la imagen base (la **corregida del 25/11/2026**), que no está en Git:
+Descarga el código y copia a su lado la imagen base (la **corregida del 25/11/2026**), que no está en Git:
 
 ```bash
+git clone https://github.com/felipearche/CDPS-Creative-Project-1.git
+cd CDPS-Creative-Project-1
 cp /lab/cdps/pc1/cdps-vm-base-pc1.qcow2 .
 ```
 
