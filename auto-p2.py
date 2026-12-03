@@ -275,7 +275,7 @@ def shutdown_all(names):
     while remaining:
         for name in remaining:
             VM(name).stop_vm()
-        # Calendario fijo (0, 15, 30… s) para que las esperas no acumulen retraso.
+        # Calendario fijo (0, 15, 30... s) para que las esperas no acumulen retraso.
         next_request = min(next_request + SHUTDOWN_RETRY, deadline)
         while True:
             remaining = [name for name in remaining
