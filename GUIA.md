@@ -124,9 +124,16 @@ Dentro de una VM:
 
 ```bash
 vmssh root@10.0.10.66 'hostname; cloud-init status; cat /var/lib/cloud/instance/network-config.txt'
+vmssh root@10.0.10.66 'cat /var/lib/cloud/instance/user-data.txt'
 ```
 
-Debe salir `s1`, `status: done` y la configuración de red.
+Debe salir `s1`, `status: done`, la configuración de red y el `user-data` que procesó cloud-init.
+
+Hostname de todas las VMs (pide la contraseña en cada una):
+
+```bash
+for ip in 10.0.10.2 10.0.10.1 10.0.10.130 10.0.10.66 10.0.10.67 10.0.10.68 10.0.10.69 10.0.10.70; do vmssh root@$ip 'echo "$(hostname): $(cloud-init status)"'; done
+```
 
 **Si preguntan:** `VM._cloud_init()` en `lib_vm.py`. Escribe `meta-data` (identificador y hostname), `network-config` (Netplan v2 con IPs y rutas) y `user-data` (hostname, `ip_forward` en los routers y servicios), y los empaqueta con `genisoimage -volid cidata`. Si la plantilla no trae el CD-ROM, `define_vm()` lo añade. `runcmd` solo se ejecuta en el primer arranque; lo que debe persistir queda en disco o habilitado en systemd.
 
@@ -141,6 +148,7 @@ vmssh root@10.0.10.70 'ping -c2 10.0.10.2'      # y al revés
 vmssh root@10.0.10.1 'sysctl net.ipv4.ip_forward; ip route'     # = 1, ruta a RED3 vía LB
 vmssh root@10.0.10.130 'sysctl net.ipv4.ip_forward; ip route'   # = 1, por defecto vía FW
 vmssh root@10.0.10.2 'ip route get 10.0.10.66'                  # C1 sale por FW
+ip route | grep 10.0.10                                         # rutas del host hacia RED2 y RED3 vía FW
 ```
 
 **Si preguntan:** `specifications()` en `auto-p2.py` describe toda la topología: interfaces, IPs y rutas de cada VM. FW y LB tienen `ip_forward=1`, escrito en `/etc/sysctl.d` para que persista. No hay NAT: todo se encamina con rutas estáticas. El host llega a RED2 y RED3 mediante rutas vía FW (`host_network()`).
@@ -193,6 +201,7 @@ python3 -c "from lib_vm import VM, Red; print([m for m in dir(VM) if not m.start
 sudo ovs-vsctl list-br         # RED1 RED2 RED3
 sudo ovs-vsctl show            # con las VMs arrancadas, un puerto vnetX por interfaz
 ip addr show RED1              # el host tiene 10.0.10.3/26 en RED1
+sudo virsh dumpxml lb | grep -A4 "<interface"   # LB conectada a RED2 y RED3
 ```
 
 **Si preguntan:** `NET.create_net()` ejecuta `ovs-vsctl add-br` y `destroy_net()` ejecuta `ovs-vsctl del-br`. Las interfaces de las VMs se conectan a los bridges desde el XML (`<interface type='bridge'>` con `<virtualport type='openvswitch'/>`).
@@ -283,6 +292,37 @@ Tras un `stop`/`start` completo, `ufw status` sigue en `active`.
 4. C1 y el resto de RED1 solo pueden usar el puerto 80 de LB: no llegan directamente a los servidores ni a la gestión de HAProxy.
 
 El tráfico entre LB y los servidores no pasa por FW. Los bloqueos quedan en el log del núcleo como `[UFW BLOCK]`, lo que permite distinguir un bloqueo de un servidor caído. La política se guarda en `/etc/ufw` y `ufw.service` la carga en cada arranque.
+
+## Cambiar el número de servidores
+
+Si piden probar con otro número de servidores, se libera el escenario, se cambia el JSON y se vuelve a crear:
+
+```bash
+python3 auto-p2.py undefine
+sed -i 's/"num_servers": [0-9]/"num_servers": 2/' auto-p2.json
+python3 auto-p2.py define && python3 auto-p2.py start
+python3 auto-p2.py monitor     # solo s1 y s2, y HAProxy con 2 servidores
+```
+
+## Comprobación rápida
+
+| Qué piden | Comando |
+| --- | --- |
+| VMs creadas y su estado | `sudo virsh list --all` |
+| Bridges | `sudo ovs-vsctl list-br` / `sudo ovs-vsctl show` |
+| Disco de diferencias | `qemu-img info s1.qcow2` |
+| Hostname y cloud-init | `vmssh root@10.0.10.66 'hostname; cloud-init status'` |
+| IPs y rutas de una VM | `vmssh root@10.0.10.1 'ip -4 addr; ip route'` |
+| Reenvío IP | `vmssh root@10.0.10.1 'sysctl net.ipv4.ip_forward'` |
+| Conectividad | `ping` desde el host o `vmssh root@10.0.10.2 'ping -c2 10.0.10.66'` |
+| Persistencia | crear fichero, `stop`, `start`, `cat` del fichero |
+| Trazas | `"debug": true` en `auto-p2.json` |
+| Estado general | `python3 auto-p2.py monitor` |
+| Balanceo | bucle de `curl -s http://10.0.10.130/` |
+| Gestión de HAProxy | `http://10.0.10.130:8404/stats` o `haproxy-api show servers state` |
+| Caída de un servidor | `stop s1` y `monitor` |
+| Cortafuegos | `ufw status verbose` en FW y `curl` desde C1 |
+| Limpieza | `undefine`, `ls -a`, `virsh list --all`, `ovs-vsctl list-br` |
 
 ## Preguntas generales frecuentes
 
