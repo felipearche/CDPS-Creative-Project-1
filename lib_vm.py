@@ -1,7 +1,9 @@
 """Gestión de máquinas KVM y redes OVS para la Creativa 1 de CDPS."""
 
 import copy
+import json
 import logging
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -119,8 +121,13 @@ class VM:
         }
         return equivalencias.get(estado, estado)
 
-    def _cloud_init(self, interfaces, forwarding):
-        """Escribe los tres archivos NoCloud y crea su ISO de configuración."""
+    def _cloud_init(self, interfaces, forwarding, files=(), commands=()):
+        """Escribe los tres archivos NoCloud y crea su ISO de configuración.
+
+        files: ficheros extra para write_files, como tuplas
+               (ruta, contenido, permisos) o (ruta, contenido, permisos, dueño).
+        commands: comandos extra de runcmd (listas de argumentos).
+        """
         self.cloud_dir.mkdir(parents=True, exist_ok=True)
         (self.cloud_dir / "meta-data").write_text(
             f"instance-id: {self.name}-id\nlocal-hostname: {self.name}\n",
@@ -178,6 +185,21 @@ class VM:
                 "    content: |",
                 "      net.ipv4.ip_forward=1",
             ])
+        # Ficheros de los servicios opcionales (Apache, HAProxy, firewall...).
+        # El contenido va en un bloque literal YAML ("|"): cada línea se sangra
+        # seis espacios y no hace falta escapar nada más.
+        for entry in files:
+            path, content, permissions = entry[:3]
+            user_lines.extend([
+                f"  - path: {path}",
+                f"    permissions: '{permissions}'",
+            ])
+            if len(entry) > 3:
+                user_lines.append(f"    owner: {entry[3]}")
+            user_lines.append("    content: |")
+            user_lines.extend(
+                ("      " + line) if line else "" for line in content.splitlines()
+            )
         user_lines.extend([
             "runcmd:",
             "  - [systemctl, daemon-reload]",
@@ -186,6 +208,9 @@ class VM:
         ])
         if forwarding:
             user_lines.append("  - [sysctl, -p, /etc/sysctl.d/99-cdps-ipforward.conf]")
+        # Una lista JSON es también una lista YAML válida: así cada argumento
+        # queda entrecomillado sin escribir un escape a mano.
+        user_lines.extend("  - " + json.dumps(list(cmd)) for cmd in commands)
         (self.cloud_dir / "user-data").write_text(
             "\n".join(user_lines) + "\n", encoding="utf-8"
         )
@@ -196,8 +221,13 @@ class VM:
             "user-data", "meta-data", "network-config",
         ], cwd=self.cloud_dir)
 
-    def define_vm(self, image, interfaces, forwarding=False):
-        """Genera disco COW, cloud-init, XML y define la VM con virsh."""
+    def define_vm(self, image, interfaces, forwarding=False, files=(), commands=()):
+        """Genera disco COW, cloud-init, XML y define la VM con virsh.
+
+        interfaces: lista de diccionarios {"bridge", "addr", "routes"}.
+        forwarding: True en los routers (FW y LB).
+        files/commands: configuración extra de servicios para cloud-init.
+        """
         if self.is_defined():
             raise ErrorEscenario(f"La VM {self.name} ya está definida en libvirt")
         for path in (self.disk, self.iso, self.xml):
@@ -212,7 +242,7 @@ class VM:
             "qemu-img", "create", "-F", "qcow2", "-f", "qcow2",
             "-b", Path(image).resolve(), self.disk,
         ])
-        self._cloud_init(interfaces, forwarding)
+        self._cloud_init(interfaces, forwarding, files, commands)
 
         try:
             tree = ET.parse(TEMPLATE)
@@ -223,10 +253,20 @@ class VM:
         root = tree.getroot()
         name_element = root.find("name")
         disk_source = root.find("./devices/disk[@device='disk']/source")
-        iso_source = root.find("./devices/disk[@device='cdrom']/source")
         devices = root.find("devices")
+        if devices is not None and root.find("./devices/disk[@device='cdrom']") is None:
+            # La plantilla publicada en idefix no trae el CD-ROM de cloud-init
+            # (la del enunciado sí): lo añadimos tras el disco principal.
+            disk = devices.find("disk")
+            position = list(devices).index(disk) + 1 if disk is not None else 0
+            devices.insert(position, ET.fromstring(
+                "<disk type='file' device='cdrom'>"
+                "<driver name='qemu' type='raw'/><source file=''/>"
+                "<target dev='hdc' bus='ide'/><readonly/></disk>"
+            ))
+        iso_source = root.find("./devices/disk[@device='cdrom']/source")
         original_iface = root.find("./devices/interface")
-        if any(x is None for x in (name_element, disk_source, iso_source, devices, original_iface)):
+        if any(x is None for x in (name_element, disk_source, iso_source, original_iface)):
             raise ErrorEscenario("La plantilla XML no tiene la estructura esperada")
 
         name_element.text = self.name
@@ -263,7 +303,15 @@ class VM:
         log.info("VM arrancada: %s", self.name)
 
     def show_console_vm(self):
-        """Abre una consola independiente sin bloquear el script."""
+        """Abre una consola independiente sin bloquear el script.
+
+        Devuelve False (con un aviso) si no hay entorno gráfico: la VM ya está
+        arrancada y su consola se puede abrir a mano con 'sudo virsh console'.
+        """
+        manual = f"sudo virsh console {self.name}"
+        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            log.warning("Sin entorno gráfico: abre la consola con '%s'", manual)
+            return False
         if shutil.which("gnome-terminal"):
             cmd = ["gnome-terminal", "--title", self.name, "--", "sudo", "virsh", "console", self.name]
         elif shutil.which("xfce4-terminal"):
@@ -276,7 +324,8 @@ class VM:
         elif shutil.which("virt-viewer"):
             cmd = ["virt-viewer", self.name]
         else:
-            raise ErrorEscenario("No hay terminal gráfico para abrir las consolas")
+            log.warning("No hay terminal gráfico instalado: usa '%s'", manual)
+            return False
         log.debug("Abriendo consola: %s", self.name)
         try:
             subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
@@ -284,6 +333,7 @@ class VM:
                              start_new_session=True)
         except OSError as exc:
             raise ErrorEscenario(f"No se puede abrir consola de {self.name}: {exc}") from exc
+        return True
 
     def stop_vm(self):
         estado = self.state()
