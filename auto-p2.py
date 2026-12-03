@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Creativa 1 de CDPS: define, start, stop y undefine del escenario KVM.
 
-Opcionales: monitor, start/stop de una sola VM y Apache + HAProxy automáticos
-(services.py).
+Opcionales: monitor, start/stop de una sola VM, Apache + HAProxy automáticos
+(services.py) y cortafuegos en FW (firewall.py).
 """
 
 import argparse
@@ -18,6 +18,7 @@ import time
 # No dejar __pycache__ en el directorio de trabajo al importar los módulos propios.
 sys.dont_write_bytecode = True
 
+from firewall import servicios_fw
 from lib_vm import ErrorEscenario, NET, VM, ejecutar
 import services
 
@@ -148,7 +149,9 @@ def select_vms(state, only):
 
 
 def servicios(name, num_servers, password):
-    """Configuración opcional de cada VM: Apache en S1..Sn y HAProxy en LB."""
+    """Configuración opcional de cada VM: cortafuegos en FW, Apache/HAProxy en el resto."""
+    if name == "fw":
+        return servicios_fw()
     return services.servicios_vm(name, num_servers, password)
 
 

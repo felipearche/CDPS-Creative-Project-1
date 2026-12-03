@@ -23,7 +23,7 @@ except ImportError:  # PyYAML no es obligatorio para la práctica
     yaml = None
 
 SOURCE = Path(__file__).resolve().parents[1]
-MODULES = ("lib_vm", "services")
+MODULES = ("lib_vm", "services", "firewall")
 
 
 class OpcionalesSinKvm(unittest.TestCase):
@@ -32,16 +32,17 @@ class OpcionalesSinKvm(unittest.TestCase):
         self.work = Path(self.tmp.name)
         self.old_cwd = Path.cwd()
         os.chdir(self.work)
-        for filename in ("auto-p2.py", "lib_vm.py", "services.py",
+        for filename in ("auto-p2.py", "lib_vm.py", "services.py", "firewall.py",
                          "plantilla-vm-pc1.xml", "auto-p2.json"):
             shutil.copy2(SOURCE / filename, self.work / filename)
         (self.work / "cdps-vm-base-pc1.qcow2").touch()
         sys.path.insert(0, str(self.work))
         for module in MODULES:
             sys.modules.pop(module, None)
+        import firewall
         import lib_vm
         import services
-        self.lib, self.services = lib_vm, services
+        self.lib, self.services, self.firewall = lib_vm, services, firewall
         spec = importlib.util.spec_from_file_location("cdps_app_opc", self.work / "auto-p2.py")
         self.app = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.app)
@@ -159,6 +160,35 @@ class OpcionalesSinKvm(unittest.TestCase):
         data = yaml.safe_load((vm.cloud_dir / "user-data").read_text())
         self.assertEqual(data["write_files"][-1]["content"], content)
         self.assertIn(["echo", "a b", "--opcion", "#no-comentario"], data["runcmd"])
+
+    # --- O5: firewall -----------------------------------------------------------
+
+    def test_firewall_politica_y_activacion(self):
+        commands = self.firewall.comandos_firewall()
+        self.assertIn(["ufw", "default", "deny", "routed"], commands)
+        self.assertIn(["ufw", "default", "deny", "incoming"], commands)
+        self.assertEqual(commands[-1], ["ufw", "--force", "enable"])
+        # Las reglas van después de la política y antes de activar ufw.
+        first_rule = commands.index(self.firewall.REGLAS[0][1])
+        self.assertGreater(first_rule, commands.index(["ufw", "default", "deny", "routed"]))
+
+    def test_firewall_no_abre_los_servidores_a_red1(self):
+        rules = [rule for _, rule in self.firewall.REGLAS]
+        for rule in rules:
+            text = " ".join(rule)
+            if "10.0.10.0/26" in text:
+                # Los clientes de RED1 solo llegan al puerto 80 del balanceador.
+                self.assertIn("to 10.0.10.130 port 80 proto tcp", text)
+            self.assertNotIn("10.0.10.64/26", text)  # nunca se abre RED3 entera
+        self.assertTrue(all(motivo for motivo, _ in self.firewall.REGLAS))
+
+    def test_solo_fw_recibe_el_firewall(self):
+        for name in ("c1", "lb", "s1"):
+            _, commands = self.app.servicios(name, 1, "x" * 20)
+            self.assertFalse(any(cmd[0] == "ufw" for cmd in commands), name)
+        files, commands = self.app.servicios("fw", 1, "x" * 20)
+        self.assertEqual(commands, self.firewall.comandos_firewall())
+        self.assertEqual(files[0][0], "/etc/cdps-firewall.txt")
 
     # --- Estado y define ----------------------------------------------------------
 

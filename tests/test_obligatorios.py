@@ -23,12 +23,12 @@ class ObligatoriosSinKvm(unittest.TestCase):
         self.work = Path(self.tmp.name)
         self.old_cwd = Path.cwd()
         os.chdir(self.work)
-        for filename in ("auto-p2.py", "lib_vm.py", "services.py",
+        for filename in ("auto-p2.py", "lib_vm.py", "services.py", "firewall.py",
                          "plantilla-vm-pc1.xml", "auto-p2.json"):
             shutil.copy2(SOURCE / filename, self.work / filename)
         (self.work / "cdps-vm-base-pc1.qcow2").touch()
         sys.path.insert(0, str(self.work))
-        for module in ("lib_vm", "services"):
+        for module in ("lib_vm", "services", "firewall"):
             sys.modules.pop(module, None)
         import lib_vm
         self.lib = lib_vm
@@ -39,7 +39,7 @@ class ObligatoriosSinKvm(unittest.TestCase):
     def tearDown(self):
         os.chdir(self.old_cwd)
         sys.path = [entry for entry in sys.path if entry != str(self.work)]
-        for module in ("lib_vm", "services"):
+        for module in ("lib_vm", "services", "firewall"):
             sys.modules.pop(module, None)
         self.tmp.cleanup()
 
