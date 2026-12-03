@@ -610,5 +610,54 @@ class ObligatoriosSinKvm(unittest.TestCase):
 
 
 
+    def fake_clock(self):
+        """Reloj simulado: time.sleep avanza el tiempo sin esperar de verdad."""
+        class Clock:
+            now = 0.0
+            def monotonic(self):
+                return self.now
+            def sleep(self, seconds):
+                self.now += seconds
+        return Clock()
+
+    def test_apagado_repite_la_peticion_si_la_vm_la_ignora(self):
+        app, requests = self.app, []
+
+        class FakeVM:
+            def __init__(self, name):
+                self.name = name
+            def stop_vm(self):
+                requests.append(self.name)
+            def state(self):
+                # s1 ignora la primera petición (estaba arrancando) y se apaga con la segunda.
+                if self.name == "s1" and requests.count("s1") < 2:
+                    return "running"
+                return "shut off"
+
+        with patch.object(app, "VM", FakeVM), patch.object(app, "time", self.fake_clock()):
+            app.shutdown_all(["c1", "s1"])
+        self.assertEqual(requests, ["c1", "s1", "s1"])
+
+    def test_apagado_no_fuerza_y_avisa_tras_el_plazo(self):
+        app, requests = self.app, []
+
+        class FakeVM:
+            def __init__(self, name):
+                self.name = name
+            def stop_vm(self):
+                requests.append(self.name)
+            def state(self):
+                return "running"
+
+        clock = self.fake_clock()
+        with patch.object(app, "VM", FakeVM), patch.object(app, "time", clock), \
+             patch.object(app, "ejecutar") as command:
+            with self.assertRaisesRegex(self.lib.ErrorEscenario, "no se ha forzado"):
+                app.shutdown_all(["s1"])
+        command.assert_not_called()          # ningún 'virsh destroy'
+        self.assertGreaterEqual(clock.now, app.SHUTDOWN_TIMEOUT)
+        self.assertEqual(len(requests), app.SHUTDOWN_TIMEOUT // app.SHUTDOWN_RETRY)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

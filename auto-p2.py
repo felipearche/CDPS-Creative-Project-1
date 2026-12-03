@@ -15,6 +15,9 @@ import secrets
 import sys
 import time
 
+# No dejar __pycache__ en el directorio de trabajo al importar los módulos propios.
+sys.dont_write_bytecode = True
+
 from lib_vm import ErrorEscenario, NET, VM, ejecutar
 import services
 
@@ -30,6 +33,8 @@ HOST_ROUTES = ("10.0.10.128/26", "10.0.10.64/26")
 HOST_ADDRESS = "10.0.10.3/26"
 HOST_GATEWAY = "10.0.10.1"
 ORDENES = ("define", "start", "stop", "undefine", "monitor")
+SHUTDOWN_TIMEOUT = 120   # segundos máximos esperando a que se apaguen las VMs
+SHUTDOWN_RETRY = 15      # cada cuánto se repite la petición de apagado
 
 
 def read_config():
@@ -252,19 +257,30 @@ def start(only=None):
 
 
 def shutdown_all(names):
-    for name in names:
-        VM(name).stop_vm()
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        remaining = [name for name in names
-                     if VM(name).state() not in (None, "shut off")]
-        if not remaining:
-            return
-        time.sleep(2)
-    raise ErrorEscenario(
-        "Las VMs no se han apagado dentro del plazo: " + ", ".join(remaining)
-        + ". Comprueba 'sudo virsh list --all'; no se ha forzado su apagado."
-    )
+    """Apagado ordenado con 'virsh shutdown', esperando como máximo 120 s.
+
+    Una VM que todavía está arrancando puede ignorar la petición ACPI de
+    apagado (lo hemos visto al hacer undefine justo después de 'start s1'),
+    así que se repite cada 15 s a las que siguen encendidas. Nunca se fuerza
+    el apagado con 'virsh destroy'.
+    """
+    deadline = time.monotonic() + SHUTDOWN_TIMEOUT
+    remaining = list(names)
+    while remaining:
+        for name in remaining:
+            VM(name).stop_vm()
+        next_request = min(time.monotonic() + SHUTDOWN_RETRY, deadline)
+        while True:
+            remaining = [name for name in remaining
+                         if VM(name).state() not in (None, "shut off")]
+            if not remaining or time.monotonic() >= next_request:
+                break
+            time.sleep(2)
+        if remaining and time.monotonic() >= deadline:
+            raise ErrorEscenario(
+                "Las VMs no se han apagado dentro del plazo: " + ", ".join(remaining)
+                + ". Comprueba 'sudo virsh list --all'; no se ha forzado su apagado."
+            )
 
 
 def stop(only=None):
