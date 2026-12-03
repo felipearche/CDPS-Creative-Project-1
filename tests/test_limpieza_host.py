@@ -17,11 +17,12 @@ class TestLimpiezaHost(unittest.TestCase):
         self.old_cwd = Path.cwd()
         os.chdir(self.tmp.name)
 
-        for name in ("auto-p2.py", "lib_vm.py"):
+        for name in ("auto-p2.py", "lib_vm.py", "services.py"):
             shutil.copy2(SOURCE / name, name)
 
         sys.path.insert(0, self.tmp.name)
-        sys.modules.pop("lib_vm", None)
+        for module in ("lib_vm", "services"):
+            sys.modules.pop(module, None)
 
         spec = importlib.util.spec_from_file_location(
             "app_limpieza", "auto-p2.py"
@@ -32,7 +33,8 @@ class TestLimpiezaHost(unittest.TestCase):
     def tearDown(self):
         os.chdir(self.old_cwd)
         sys.path.remove(self.tmp.name)
-        sys.modules.pop("lib_vm", None)
+        for module in ("lib_vm", "services"):
+            sys.modules.pop(module, None)
         self.tmp.cleanup()
 
     def test_fallos_y_recursos_ausentes(self):

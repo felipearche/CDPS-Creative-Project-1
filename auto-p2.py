@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
-"""Creativa 1 de CDPS: define, start, stop y undefine del escenario KVM."""
+"""Creativa 1 de CDPS: define, start, stop y undefine del escenario KVM.
+
+Opcionales: monitor, start/stop de una sola VM y Apache + HAProxy automáticos
+(services.py).
+"""
 
 import argparse
 import json
 import logging
+import os
 from pathlib import Path
+import re
+import secrets
 import sys
 import time
 
 from lib_vm import ErrorEscenario, NET, VM, ejecutar
+import services
 
 
 LOG = logging.getLogger("auto-p2")
@@ -21,6 +29,7 @@ NETWORKS = ("RED1", "RED2", "RED3")
 HOST_ROUTES = ("10.0.10.128/26", "10.0.10.64/26")
 HOST_ADDRESS = "10.0.10.3/26"
 HOST_GATEWAY = "10.0.10.1"
+ORDENES = ("define", "start", "stop", "undefine", "monitor")
 
 
 def read_config():
@@ -81,6 +90,7 @@ def save_state(state):
     temporary = STATE.with_name(STATE.name + ".tmp")
     try:
         temporary.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        os.chmod(temporary, 0o600)  # guarda la contraseña de gestión de HAProxy
         temporary.replace(STATE)
     except OSError as exc:
         raise ErrorEscenario(f"No se puede guardar el estado: {exc}") from exc
@@ -114,7 +124,27 @@ def load_state():
         raise ErrorEscenario("Rutas inválidas en el archivo de estado")
     if type(state.get("host_address_added")) is not bool:
         raise ErrorEscenario("Dirección del host inválida en el archivo de estado")
+    password = state.get("haproxy_password")
+    if password is not None and (not isinstance(password, str)
+                                 or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", password)):
+        raise ErrorEscenario("Contraseña de HAProxy inválida en el archivo de estado")
     return state
+
+
+def select_vms(state, only):
+    """Todas las VMs del inventario o solo la indicada (si pertenece a él)."""
+    if only is None:
+        return list(state["vms"])
+    if only not in state["vms"]:
+        raise ErrorEscenario(
+            f"VM desconocida: {only} (opciones: {', '.join(state['vms'])})"
+        )
+    return [only]
+
+
+def servicios(name, num_servers, password):
+    """Configuración opcional de cada VM: Apache en S1..Sn y HAProxy en LB."""
+    return services.servicios_vm(name, num_servers, password)
 
 
 def host_network(state):
@@ -159,6 +189,8 @@ def define(num_servers):
         "bridges_added": [],
         "host_address_added": False,
         "host_routes_added": [],
+        # Contraseña aleatoria de la página de gestión de HAProxy (no va en Git).
+        "haproxy_password": secrets.token_urlsafe(18),
     }
     save_state(state)
     LOG.info("Definiendo escenario con %s servidores", num_servers)
@@ -175,7 +207,9 @@ def define(num_servers):
                 save_state(state)
         host_network(state)
         for name, interfaces, forwarding in specs:
-            VM(name).define_vm(BASE, interfaces, forwarding=forwarding)
+            files, commands = servicios(name, num_servers, state["haproxy_password"])
+            VM(name).define_vm(BASE, interfaces, forwarding=forwarding,
+                               files=files, commands=commands)
     except (ErrorEscenario, OSError) as exc:
         LOG.error("Fallo durante define; intentando deshacer los cambios parciales")
         try:
@@ -187,10 +221,14 @@ def define(num_servers):
             ) from exc
         raise
     LOG.info("Escenario definido. Ahora ejecuta 'python3 auto-p2.py start'")
+    LOG.info("Gestión de HAProxy: http://%s:%s/stats (usuario %s, contraseña en %s)",
+             services.LB_IP, services.STATS_PORT, services.STATS_USER, STATE.name)
 
 
-def start():
+def start(only=None):
+    """Arranca todo el escenario o solo la VM 'only' y abre sus consolas."""
     state = load_state()
+    names = select_vms(state, only)
     for name in NETWORKS:
         net = NET(name)
         if net.exists():
@@ -204,8 +242,8 @@ def start():
             save_state(state)
     host_network(state)
     # Los routers se arrancan primero, pero el script no espera a que completen cloud-init.
-    order = [n for n in ("fw", "lb", "c1") if n in state["vms"]]
-    order += [n for n in state["vms"] if n.startswith("s")]
+    order = [n for n in ("fw", "lb", "c1") if n in names]
+    order += [n for n in names if n.startswith("s")]
     for name in order:
         VM(name).start_vm()
     for name in order:
@@ -229,11 +267,69 @@ def shutdown_all(names):
     )
 
 
-def stop():
+def stop(only=None):
+    """Apagado ordenado de todo el escenario o solo de la VM 'only'."""
     state = load_state()
+    names = select_vms(state, only)
+    if only in ("fw", "lb"):
+        LOG.warning("%s es un router: mientras esté parado no habrá tráfico entre "
+                    "las redes que une", only)
     LOG.info("Solicitando apagado ordenado sin borrar discos")
-    shutdown_all(state["vms"])
-    LOG.info("Todas las VMs están paradas. Los datos permanecen en los QCOW2")
+    shutdown_all(names)
+    LOG.info("VMs paradas: %s. Los datos permanecen en los QCOW2", ", ".join(names))
+
+
+def ping(ip):
+    return ejecutar(["ping", "-c", "1", "-W", "1", ip], comprobar=False).returncode == 0
+
+
+def monitor():
+    """Muestra el estado del escenario sin modificar nada (apto para 'watch')."""
+    state = load_state()
+    servers = len(state["vms"]) - 3
+    print(f"Escenario CDPS PC1 con {servers} servidor(es) web")
+
+    bridges = []
+    for name in NETWORKS:
+        try:
+            bridges.append(f"{name} {'ok' if NET(name).exists() else 'FALTA'}")
+        except ErrorEscenario:
+            bridges.append(f"{name} ?")
+    print("Bridges OVS: " + ", ".join(bridges))
+
+    print(f"{'VM':<4} {'ESTADO':<11} {'IP':<13} {'PING':<5} HTTP")
+    lb_running = False
+    for name, interfaces, _ in specifications(servers):
+        ip = interfaces[0]["addr"].split("/")[0]
+        try:
+            status = VM(name).state() or "no definida"
+        except ErrorEscenario:
+            status = "error virsh"
+        reach, http = "-", "-"
+        if status == "running":
+            reach = "ok" if ping(ip) else "no"
+            if name == "lb" or name.startswith("s"):
+                code, headers, error = services.http_get(f"http://{ip}/")
+                if code is None:
+                    http = f"sin respuesta ({error})"
+                elif name == "lb":
+                    http = f"{code} atendido por {headers.get('X-Servidor', '?')}"
+                else:
+                    http = str(code)
+            lb_running = lb_running or name == "lb"
+        print(f"{name:<4} {status:<11} {ip:<13} {reach:<5} {http}")
+
+    password = state.get("haproxy_password")
+    if lb_running and password:
+        print(f"HAProxy (http://{services.LB_IP}:{services.STATS_PORT}/stats):")
+        try:
+            rows = services.estado_backends(password)
+        except OSError as exc:
+            print(f"  {exc}")
+        else:
+            for row in rows:
+                print(f"  {row['servidor']:<4} {row['estado']:<6} "
+                      f"chequeo {row['chequeo'] or '-':<8} peticiones {row['peticiones']}")
 
 
 def undefine():
@@ -296,18 +392,25 @@ def undefine():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CDPS Creativa 1: gestión de escenario KVM")
-    parser.add_argument("orden", choices=["define", "start", "stop", "undefine"])
+    parser = argparse.ArgumentParser(
+        description="CDPS Creativa 1: gestión de escenario KVM",
+        epilog="Ejemplos: define | start | start s1 | stop s2 | monitor | undefine",
+    )
+    parser.add_argument("orden", choices=ORDENES)
+    parser.add_argument("vm", nargs="?",
+                        help="solo con start/stop: nombre de una VM (c1, fw, lb, s1..s5)")
     args = parser.parse_args()
+    if args.vm is not None and args.orden not in ("start", "stop"):
+        parser.error("el nombre de una VM solo se admite con start y stop")
     try:
-        # Las órdenes de limpieza dependen del estado guardado, no del JSON.
-        # Así se puede recuperar el laboratorio incluso si el JSON está dañado.
-        if args.orden in ("stop", "undefine"):
+        # Las órdenes de limpieza y consulta dependen del estado guardado, no del
+        # JSON. Así se puede recuperar el laboratorio aunque el JSON esté dañado.
+        if args.orden in ("stop", "undefine", "monitor"):
             try:
                 cfg = read_config()
             except ErrorEscenario as config_error:
                 initialize_logging(False)
-                LOG.warning("Configuración inválida, se usa el estado para limpiar: %s", config_error)
+                LOG.warning("Configuración inválida, se usa el estado guardado: %s", config_error)
             else:
                 initialize_logging(cfg.get("debug", False))
         else:
@@ -317,7 +420,9 @@ def main():
         if args.orden == "define":
             define(cfg["num_servers"])
         else:
-            {"start": start, "stop": stop, "undefine": undefine}[args.orden]()
+            extra = [args.vm] if args.vm else []
+            {"start": start, "stop": stop, "undefine": undefine,
+             "monitor": monitor}[args.orden](*extra)
     except (ErrorEscenario, OSError) as exc:
         LOG.error("%s", exc)
         return 1
