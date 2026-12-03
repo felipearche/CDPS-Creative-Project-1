@@ -14,6 +14,21 @@ log = logging.getLogger("auto-p2")
 WORKDIR = Path.cwd()
 TEMPLATE = WORKDIR / "plantilla-vm-pc1.xml"
 
+# La imagen del laboratorio no siempre instala al arrancar las rutas que
+# netplan ha generado: se reaplica netplan en cada arranque.
+NETPLAN_SERVICE_PATH = "/etc/systemd/system/cdps-netplan-apply.service"
+NETPLAN_SERVICE = """[Unit]
+Description=CDPS reapply Netplan after boot
+After=systemd-networkd.service
+Wants=systemd-networkd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/netplan apply
+[Install]
+WantedBy=multi-user.target
+"""
+IP_FORWARD_PATH = "/etc/sysctl.d/99-cdps-ipforward.conf"
+
 
 class ErrorEscenario(RuntimeError):
     """Error de configuración o ejecución del escenario."""
@@ -136,81 +151,39 @@ class VM:
 
         lines = ["version: 2", "ethernets:"]
         for index, iface in enumerate(interfaces):
-            lines.extend([
-                f"  eth{index}:",
-                "    dhcp4: false",
-                "    dhcp6: false",
-                "    link-local: []",
-                "    addresses:",
-                f"      - {iface['addr']}",
-            ])
-            routes = iface.get("routes", [])
-            if routes:
+            lines += [f"  eth{index}:", "    dhcp4: false", "    dhcp6: false",
+                      "    link-local: []", "    addresses:", f"      - {iface['addr']}"]
+            if iface.get("routes"):
                 lines.append("    routes:")
-                for route in routes:
-                    lines.extend([
-                        f"      - to: {route['to']}",
-                        f"        via: {route['via']}",
-                    ])
+                for route in iface["routes"]:
+                    lines += [f"      - to: {route['to']}", f"        via: {route['via']}"]
         (self.cloud_dir / "network-config").write_text(
             "\n".join(lines) + "\n", encoding="utf-8"
         )
 
-        # La imagen Ubuntu del laboratorio no siempre instala al arrancar
-        # las rutas que netplan ha generado correctamente. Reaplicamos netplan
-        # tras arrancar systemd-networkd, también en reinicios posteriores.
-        # cloud-init runcmd se ejecuta solo durante el primer arranque.
-        user_lines = [
-            "#cloud-config",
-            f"hostname: {self.name}",
-            "manage_etc_hosts: true",
-            "write_files:",
-            "  - path: /etc/systemd/system/cdps-netplan-apply.service",
-            "    permissions: '0644'",
-            "    content: |",
-            "      [Unit]",
-            "      Description=CDPS reapply Netplan after boot",
-            "      After=systemd-networkd.service",
-            "      Wants=systemd-networkd.service",
-            "      [Service]",
-            "      Type=oneshot",
-            "      ExecStart=/usr/sbin/netplan apply",
-            "      [Install]",
-            "      WantedBy=multi-user.target",
-        ]
+        # Ficheros y comandos comunes a todas las VMs, seguidos de los de los
+        # servicios opcionales. runcmd solo se ejecuta en el primer arranque:
+        # lo que deba persistir queda en disco o habilitado en systemd.
+        files = [(NETPLAN_SERVICE_PATH, NETPLAN_SERVICE, "0644"), *files]
+        commands = [["systemctl", "daemon-reload"],
+                    ["systemctl", "enable", "cdps-netplan-apply.service"],
+                    ["netplan", "apply"], *commands]
         if forwarding:
-            user_lines.extend([
-                "  - path: /etc/sysctl.d/99-cdps-ipforward.conf",
-                "    permissions: '0644'",
-                "    content: |",
-                "      net.ipv4.ip_forward=1",
-            ])
-        # Ficheros de los servicios opcionales (Apache, HAProxy, firewall...).
-        # El contenido va en un bloque literal YAML ("|"): cada línea se sangra
-        # seis espacios y no hace falta escapar nada más.
-        for entry in files:
-            path, content, permissions = entry[:3]
-            user_lines.extend([
-                f"  - path: {path}",
-                f"    permissions: '{permissions}'",
-            ])
-            if len(entry) > 3:
-                user_lines.append(f"    owner: {entry[3]}")
+            files.insert(1, (IP_FORWARD_PATH, "net.ipv4.ip_forward=1\n", "0644"))
+            commands.insert(3, ["sysctl", "-p", IP_FORWARD_PATH])
+
+        user_lines = ["#cloud-config", f"hostname: {self.name}",
+                      "manage_etc_hosts: true", "write_files:"]
+        for path, content, permissions, *owner in files:
+            user_lines += [f"  - path: {path}", f"    permissions: '{permissions}'"]
+            user_lines += [f"    owner: {o}" for o in owner]
+            # Bloque literal YAML ("|"): basta con sangrar cada línea.
             user_lines.append("    content: |")
-            user_lines.extend(
-                ("      " + line) if line else "" for line in content.splitlines()
-            )
-        user_lines.extend([
-            "runcmd:",
-            "  - [systemctl, daemon-reload]",
-            "  - [systemctl, enable, cdps-netplan-apply.service]",
-            "  - [netplan, apply]",
-        ])
-        if forwarding:
-            user_lines.append("  - [sysctl, -p, /etc/sysctl.d/99-cdps-ipforward.conf]")
-        # Una lista JSON es también una lista YAML válida: así cada argumento
-        # queda entrecomillado sin escribir un escape a mano.
-        user_lines.extend("  - " + json.dumps(list(cmd)) for cmd in commands)
+            user_lines += [("      " + line) if line else "" for line in content.splitlines()]
+        # Una lista JSON es también una lista YAML válida: cada argumento
+        # queda entrecomillado sin escribir escapes a mano.
+        user_lines.append("runcmd:")
+        user_lines += ["  - " + json.dumps(list(cmd)) for cmd in commands]
         (self.cloud_dir / "user-data").write_text(
             "\n".join(user_lines) + "\n", encoding="utf-8"
         )

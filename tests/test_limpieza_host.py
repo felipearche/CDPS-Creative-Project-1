@@ -17,11 +17,11 @@ class TestLimpiezaHost(unittest.TestCase):
         self.old_cwd = Path.cwd()
         os.chdir(self.tmp.name)
 
-        for name in ("auto-p2.py", "lib_vm.py", "services.py", "firewall.py"):
+        for name in ("auto-p2.py", "lib_vm.py", "services.py", "firewall.py", "monitor.py"):
             shutil.copy2(SOURCE / name, name)
 
         sys.path.insert(0, self.tmp.name)
-        for module in ("lib_vm", "services", "firewall"):
+        for module in ("lib_vm", "services", "firewall", "monitor"):
             sys.modules.pop(module, None)
 
         spec = importlib.util.spec_from_file_location(
@@ -33,7 +33,7 @@ class TestLimpiezaHost(unittest.TestCase):
     def tearDown(self):
         os.chdir(self.old_cwd)
         sys.path.remove(self.tmp.name)
-        for module in ("lib_vm", "services", "firewall"):
+        for module in ("lib_vm", "services", "firewall", "monitor"):
             sys.modules.pop(module, None)
         self.tmp.cleanup()
 

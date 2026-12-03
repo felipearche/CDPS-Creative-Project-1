@@ -55,6 +55,7 @@ Se crean únicamente los servidores indicados en `auto-p2.json`. No hay NAT: tod
 | `auto-p2.py` | Programa principal: órdenes, topología, estado y ciclo de vida del escenario |
 | `lib_vm.py` | Librería obligatoria: clases `VM` y `NET` (exportada también como `Red`) |
 | `services.py` | Opcional: página de cada servidor, `haproxy.cfg` y lectura de la gestión de HAProxy |
+| `monitor.py` | Opcional: salida de `auto-p2.py monitor` |
 | `firewall.py` | Opcional: política de filtrado de FW (reglas ufw justificadas) |
 | `auto-p2.json` | Número de servidores (1–5) y nivel de depuración |
 | `plantilla-vm-pc1.xml` | Plantilla XML oficial para las VMs |
@@ -199,7 +200,7 @@ Solo consulta (`virsh domstate`, `ovs-vsctl br-exists`, `ping`, HTTP con tiempo 
 | RQ8 | `logging` con `INFO`/`DEBUG` según `debug` | `test_cli_aplica_realmente_nivel_info_y_debug` |
 | RQ9 | `lib_vm.VM` (`define_vm`, `start_vm`, `show_console_vm`, `stop_vm`, `undefine_vm`) y `NET`/`Red` (`create_net`, `destroy_net`) | API importable |
 | RQ10 | `ovs-vsctl add-br/del-br` en `NET` | `ovs-vsctl show` |
-| O1–O5 | `auto-p2.py`, `services.py`, `firewall.py` | `tests/test_opcionales.py`, `tests/validacion_real.sh` |
+| O1–O5 | `auto-p2.py`, `services.py`, `monitor.py`, `firewall.py` | `tests/test_opcionales.py`, `tests/validacion_real.sh` |
 
 ## Validación
 
@@ -262,11 +263,11 @@ python3 auto-p2.py undefine
 
 ## Entrega
 
-Se entrega en Moodle un ZIP/TGZ con el código (`auto-p2.py`, `lib_vm.py`, `services.py`, `firewall.py`, `auto-p2.json`, `plantilla-vm-pc1.xml`, `README.md`, `tests/`), sin imágenes de VM, discos, ISOs, estado ni credenciales:
+Se entrega en Moodle un ZIP/TGZ con el código (`auto-p2.py`, `lib_vm.py`, `services.py`, `monitor.py`, `firewall.py`, `auto-p2.json`, `plantilla-vm-pc1.xml`, `README.md`, `tests/`), sin imágenes de VM, discos, ISOs, estado ni credenciales:
 
 ```bash
 git archive --format=zip --prefix=CDPS-PC1/ -o CDPS-PC1.zip HEAD \
-  auto-p2.py lib_vm.py services.py firewall.py auto-p2.json plantilla-vm-pc1.xml README.md tests
+  auto-p2.py lib_vm.py services.py monitor.py firewall.py auto-p2.json plantilla-vm-pc1.xml README.md tests
 ```
 
 Todos los integrantes deben comprender y poder explicar el código.

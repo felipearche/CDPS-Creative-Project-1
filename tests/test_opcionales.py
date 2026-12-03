@@ -23,7 +23,7 @@ except ImportError:  # PyYAML no es obligatorio para la práctica
     yaml = None
 
 SOURCE = Path(__file__).resolve().parents[1]
-MODULES = ("lib_vm", "services", "firewall")
+MODULES = ("lib_vm", "services", "firewall", "monitor")
 
 
 class OpcionalesSinKvm(unittest.TestCase):
@@ -32,7 +32,7 @@ class OpcionalesSinKvm(unittest.TestCase):
         self.work = Path(self.tmp.name)
         self.old_cwd = Path.cwd()
         os.chdir(self.work)
-        for filename in ("auto-p2.py", "lib_vm.py", "services.py", "firewall.py",
+        for filename in ("auto-p2.py", "lib_vm.py", "services.py", "firewall.py", "monitor.py",
                          "plantilla-vm-pc1.xml", "auto-p2.json"):
             shutil.copy2(SOURCE / filename, self.work / filename)
         (self.work / "cdps-vm-base-pc1.qcow2").touch()
@@ -371,8 +371,9 @@ class OpcionalesSinKvm(unittest.TestCase):
                     {"servidor": "s2", "estado": "DOWN", "chequeo": "L4TOUT", "peticiones": "3"}]
         self_error = self.lib.ErrorEscenario
         out = io.StringIO()
-        with patch.object(app, "VM", FakeVM), patch.object(app, "NET", FakeNET), \
-             patch.object(app, "ejecutar", side_effect=fake_exec), \
+        mon = sys.modules["monitor"]
+        with patch.object(mon, "VM", FakeVM), patch.object(mon, "NET", FakeNET), \
+             patch.object(mon, "ejecutar", side_effect=fake_exec), \
              patch.object(self.services, "http_get", side_effect=fake_get), \
              patch.object(self.services, "estado_backends", return_value=backends), \
              contextlib.redirect_stdout(out):
