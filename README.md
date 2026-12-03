@@ -232,6 +232,7 @@ Cada ejecución parte de un directorio nuevo con solo los ficheros del repositor
 | --- | --- | --- | --- | --- | --- |
 | 1 | `7ef321a`, sin cortafuegos | `--reinicio` | 55 correctas, 0 fallidas | s1:4 | — |
 | 2 | `9162ad4`, con cortafuegos | `--caidas --reinicio` | 80 correctas, 0 fallidas | s1:4 s2:4 | s2:8 |
+| 2 | `a735b2b`, código final simplificado | `--caidas --reinicio` | 80 correctas, 0 fallidas | s1:4 s2:4 | s2:8 |
 | 3 | `cdc64b2`, sin cortafuegos, `debug: true` | `--caidas` | 72 correctas, 0 fallidas | s1:4 s2:4 s3:4 | s2:6 s3:6 |
 | 5 | `ad7859f`, sin cortafuegos | `--caidas --reinicio` | 96 correctas, 1 fallida (*) | s1:4 s2:4 s3:4 s4:4 s5:4 | s2:5 s3:5 s4:5 s5:5 |
 
