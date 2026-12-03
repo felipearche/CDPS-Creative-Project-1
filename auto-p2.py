@@ -33,7 +33,7 @@ HOST_ROUTES = ("10.0.10.128/26", "10.0.10.64/26")
 HOST_ADDRESS = "10.0.10.3/26"
 HOST_GATEWAY = "10.0.10.1"
 ORDENES = ("define", "start", "stop", "undefine", "monitor")
-SHUTDOWN_TIMEOUT = 120   # segundos máximos esperando a que se apaguen las VMs
+SHUTDOWN_TIMEOUT = 300   # segundos máximos esperando a que se apaguen las VMs (8 VMs en un equipo cargado)
 SHUTDOWN_RETRY = 15      # cada cuánto se repite la petición de apagado
 
 
@@ -264,12 +264,15 @@ def shutdown_all(names):
     así que se repite cada 15 s a las que siguen encendidas. Nunca se fuerza
     el apagado con 'virsh destroy'.
     """
-    deadline = time.monotonic() + SHUTDOWN_TIMEOUT
+    start = time.monotonic()
+    deadline = start + SHUTDOWN_TIMEOUT
+    next_request = start
     remaining = list(names)
     while remaining:
         for name in remaining:
             VM(name).stop_vm()
-        next_request = min(time.monotonic() + SHUTDOWN_RETRY, deadline)
+        # Calendario fijo (0, 15, 30… s) para que las esperas no acumulen retraso.
+        next_request = min(next_request + SHUTDOWN_RETRY, deadline)
         while True:
             remaining = [name for name in remaining
                          if VM(name).state() not in (None, "shut off")]
