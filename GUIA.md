@@ -143,7 +143,7 @@ ip route | grep 10.0.10                                         # rutas del host
 ## RQ6: discos de diferencias
 
 ```bash
-qemu-img info s1.qcow2 | grep backing           # backing file: .../cdps-vm-base-pc1.qcow2
+qemu-img info -U s1.qcow2 | grep backing        # backing file: .../cdps-vm-base-pc1.qcow2
 ls -lh *.qcow2                                  # los discos de las VMs ocupan poco
 ```
 
@@ -311,7 +311,7 @@ python3 auto-p2.py monitor     # solo s1 y s2, y HAProxy con 2 servidores
 | --- | --- |
 | VMs creadas y su estado | `sudo virsh list --all` |
 | Bridges | `sudo ovs-vsctl list-br` / `sudo ovs-vsctl show` |
-| Disco de diferencias | `qemu-img info s1.qcow2` |
+| Disco de diferencias | `qemu-img info -U s1.qcow2` |
 | Hostname y cloud-init | `vmssh root@10.0.10.66 'hostname; cloud-init status'` |
 | IPs y rutas de una VM | `vmssh root@10.0.10.1 'ip -4 addr; ip route'` |
 | Reenvío IP | `vmssh root@10.0.10.1 'sysctl net.ipv4.ip_forward'` |
