@@ -147,7 +147,7 @@ qemu-img info -U s1.qcow2 | grep backing        # backing file: .../cdps-vm-base
 ls -lh *.qcow2                                  # los discos de las VMs ocupan poco
 ```
 
-**Si preguntan:** en `VM.define_vm()` se ejecuta `qemu-img create -F qcow2 -f qcow2 -b <imagen base> <vm>.qcow2`. La base se lee y nunca se escribe.
+**Si preguntan:** en `VM.define_vm()` se ejecuta `qemu-img create -F qcow2 -f qcow2 -b <imagen base> <vm>.qcow2`. La base se lee y nunca se escribe. Con la VM encendida, QEMU bloquea su disco; `-U` permite leer su información sin tocarlo.
 
 ## RQ7: no interactivo
 
