@@ -26,7 +26,7 @@ Además de los requisitos obligatorios incluye **todas las partes opcionales** d
 | O4 | VMs individuales | `auto-p2.py start s2`, `auto-p2.py stop s2` |
 | O5 | Cortafuegos | Reglas `ufw` en FW, justificadas y persistentes |
 
-> **Guía paso a paso** para ponerlo en marcha y demostrar cada requisito y cada opcional, con lo que debe salir en cada comando: [GUIA.md](GUIA.md).
+> **Guía paso a paso** para ponerlo en marcha y demostrar cada requisito y cada opcional, con lo que debe salir en cada comando: [GUIA.md](GUIA.md). Solo los comandos, por requisito: [DEMO.md](DEMO.md).
 
 ## Escenario
 
@@ -124,6 +124,7 @@ HAProxy (http://10.0.10.130:8404/stats):
 | [`plantilla-vm-pc1.xml`](plantilla-vm-pc1.xml) | Plantilla oficial de las VMs |
 | [`tests/`](tests) | Pruebas automáticas y script de validación del escenario real |
 | [`GUIA.md`](GUIA.md) | Guía de puesta en marcha y demostración |
+| [`DEMO.md`](DEMO.md) | Comandos de demostración por requisito |
 
 La librería sigue la interfaz pedida en el enunciado:
 
