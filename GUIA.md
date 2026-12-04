@@ -91,7 +91,7 @@ vmssh root@10.0.10.66 'cat /root/prueba.txt'    # hola
 echo '{"num_servers": 6}' > auto-p2.json && python3 auto-p2.py define     # error
 echo '{"num_servers": "3"}' > auto-p2.json && python3 auto-p2.py define   # error
 echo '{roto' > auto-p2.json && python3 auto-p2.py define                  # error
-git checkout auto-p2.json
+printf '{\n  "num_servers": 5,\n  "debug": false\n}\n' > auto-p2.json   # restaurar
 ```
 
 **Si preguntan:** `read_config()` en `auto-p2.py`. Lee el fichero con el módulo `json` y exige un entero de 1 a 5. Se rechazan también `true` y `1.5`: se comprueba `type(x) is int`, porque con `isinstance` se colaría `True`, que en Python es un entero. Con un valor inválido no se crea nada, y se puede probar con el escenario en marcha porque el JSON se valida antes de tocar nada. Para cambiar el número de servidores de verdad, ver [Cambiar el número de servidores](#cambiar-el-número-de-servidores).
