@@ -110,11 +110,11 @@ sudo virsh dumpxml s1 | grep -A3 cdrom          # la ISO montada como CD-ROM
 Dentro de una VM:
 
 ```bash
-vmssh root@10.0.10.66 'hostname; cloud-init status; cat /var/lib/cloud/instance/network-config.txt'
+vmssh root@10.0.10.66 'hostname; cloud-init status; ip -4 addr; ip route'
 vmssh root@10.0.10.66 'cat /var/lib/cloud/instance/user-data.txt'
 ```
 
-Debe salir `s1`, `status: done`, la configuración de red y el `user-data` que procesó cloud-init.
+Debe salir `s1`, `status: done`, la IP `10.0.10.66/26` y `default via 10.0.10.65` (lo que decía `network-config`), y el `user-data` que procesó cloud-init.
 
 Hostname de todas las VMs (pide la contraseña en cada una):
 
